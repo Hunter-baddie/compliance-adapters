@@ -47,7 +47,7 @@ export interface KafkaForwarderOptions {
   keyFromEvent?: (event: RawContractEvent) => string;
   /** Additional headers merged with the standard compliance headers. */
   headers?: (event: RawContractEvent) => Record<string, string>;
-  /** Records success/failure counters and latency for the `webhook` phase. */
+  /** Records success/failure counters and latency for the `forward` phase. */
   metrics?: AnyMetricsRegistry;
 }
 
@@ -101,11 +101,11 @@ export class KafkaForwarder implements EventForwarder {
           },
         ],
       });
-      this.metrics.counter.inc('webhook', 'success');
-      this.metrics.histogram.observe('webhook', Date.now() - start);
+      this.metrics.counter.inc('forward', 'success');
+      this.metrics.histogram.observe('forward', Date.now() - start);
     } catch (error) {
-      this.metrics.counter.inc('webhook', 'failure');
-      this.metrics.histogram.observe('webhook', Date.now() - start);
+      this.metrics.counter.inc('forward', 'failure');
+      this.metrics.histogram.observe('forward', Date.now() - start);
       throw error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -143,7 +143,7 @@ export interface SqsForwarderOptions {
   maxBatchSize?: number;
   /** How long to buffer events before flushing. Defaults to 0 (flush on next tick). */
   flushIntervalMs?: number;
-  /** Records success/failure counters and latency for the `webhook` phase. */
+  /** Records success/failure counters and latency for the `forward` phase. */
   metrics?: AnyMetricsRegistry;
 }
 
@@ -295,16 +295,16 @@ export class SqsForwarder implements EventForwarder {
         }
       }
       if (failed.size > 0) {
-        this.metrics.counter.inc('webhook', 'failure');
+        this.metrics.counter.inc('forward', 'failure');
       } else {
-        this.metrics.counter.inc('webhook', 'success');
+        this.metrics.counter.inc('forward', 'success');
       }
-      this.metrics.histogram.observe('webhook', Date.now() - start);
+      this.metrics.histogram.observe('forward', Date.now() - start);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       for (const pending of batch) pending.reject(err);
-      this.metrics.counter.inc('webhook', 'failure');
-      this.metrics.histogram.observe('webhook', Date.now() - start);
+      this.metrics.counter.inc('forward', 'failure');
+      this.metrics.histogram.observe('forward', Date.now() - start);
     }
   }
 

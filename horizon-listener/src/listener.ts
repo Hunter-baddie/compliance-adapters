@@ -18,6 +18,22 @@ import { type Logger, consoleLogger } from '@compliance-adapters/logger';
 // continue to compile without changes.
 export type { Logger };
 
+interface FinalFailureLifecycle {
+  finalizeFailure(): Promise<void>;
+  completeFailure(): void;
+}
+
+function hasFinalFailureLifecycle(error: unknown): error is FinalFailureLifecycle {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'finalizeFailure' in error &&
+    typeof error.finalizeFailure === 'function' &&
+    'completeFailure' in error &&
+    typeof error.completeFailure === 'function'
+  );
+}
+
 /**
  * Persists the polling cursor so a listener can resume where it left off after
  * a restart. `load()` is called once when the listener starts; `save(cursor)`
@@ -697,6 +713,15 @@ export class HorizonListener {
         'error',
         eventError instanceof Error ? eventError : new Error(String(eventError)),
       );
+      const failureLifecycle = hasFinalFailureLifecycle(eventError) ? eventError : undefined;
+      if (failureLifecycle) {
+        try {
+          await failureLifecycle.finalizeFailure();
+        } catch (failureErr) {
+          this.logger.error('horizon-listener: final event failure handling threw', failureErr);
+          return 'retry';
+        }
+      }
       if (this.onEventFailure) {
         try {
           await this.onEventFailure(event, eventError);
@@ -710,6 +735,7 @@ export class HorizonListener {
           this.metrics.counter.inc('event_relay', 'failure_handler_error');
         }
       }
+      failureLifecycle?.completeFailure();
     }
     return 'ok';
   }

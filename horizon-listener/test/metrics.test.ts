@@ -28,6 +28,7 @@ describe('MetricsRegistry', () => {
     expect(reg.counter.get('rpc_poll', 'failure')).toBe(0);
     expect(reg.counter.get('event_relay', 'success')).toBe(0);
     expect(reg.counter.get('webhook', 'cancelled')).toBe(0);
+    expect(reg.counter.get('forward', 'success')).toBe(0);
   });
 
   it('increments counters independently per phase and outcome', () => {
@@ -36,10 +37,12 @@ describe('MetricsRegistry', () => {
     reg.counter.inc('rpc_poll', 'success');
     reg.counter.inc('rpc_poll', 'failure');
     reg.counter.inc('event_relay', 'success');
+    reg.counter.inc('forward', 'success');
 
     expect(reg.counter.get('rpc_poll', 'success')).toBe(2);
     expect(reg.counter.get('rpc_poll', 'failure')).toBe(1);
     expect(reg.counter.get('event_relay', 'success')).toBe(1);
+    expect(reg.counter.get('forward', 'success')).toBe(1);
     // Unrelated counter must not be affected
     expect(reg.counter.get('webhook', 'success')).toBe(0);
   });
@@ -95,6 +98,9 @@ describe('MetricsRegistry', () => {
     // Zero-value counters are still emitted (complete time-series)
     expect(output).toContain(
       'horizon_listener_requests_total{phase="webhook",outcome="success"} 0',
+    );
+    expect(output).toContain(
+      'horizon_listener_requests_total{phase="forward",outcome="success"} 0',
     );
   });
 

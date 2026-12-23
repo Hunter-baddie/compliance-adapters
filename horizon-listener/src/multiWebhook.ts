@@ -76,10 +76,39 @@ export class MultiWebhookDeliveryError extends Error {
   constructor(
     message: string,
     public readonly failures: { target: string; required: boolean; error: Error }[],
+    private readonly finalizeCallback: () => Promise<void> = async () => {},
+    private readonly completeCallback: () => void = () => {},
   ) {
     super(message);
     this.name = 'MultiWebhookDeliveryError';
   }
+
+  /**
+   * Writes per-target dead letters after event retries are exhausted.
+   * `HorizonListener` invokes this automatically; direct callers should invoke
+   * it after they have finished retrying this error.
+   */
+  finalizeFailure(): Promise<void> {
+    return this.finalizeCallback();
+  }
+
+  /**
+   * Releases retry state after the terminal failure has been handled.
+   * `HorizonListener` invokes this automatically after its failure handler.
+   */
+  completeFailure(): void {
+    this.completeCallback();
+  }
+}
+
+interface TargetDeliveryState {
+  succeeded: boolean;
+  deadLettered: boolean;
+  error?: Error;
+}
+
+interface EventDeliveryState {
+  targets: Map<string, TargetDeliveryState>;
 }
 
 /**
@@ -87,11 +116,12 @@ export class MultiWebhookDeliveryError extends Error {
  * a slow or failing target never blocks delivery to the others.
  *
  * - `send` resolves once every **required** target has confirmed delivery.
+ * - Targets that have already accepted an event are skipped during event
+ *   retries.
  * - A failed **optional** target is dead-lettered (if it has a DLQ) and
  *   otherwise ignored; the event is still acknowledged.
- * - A failed **required** target is dead-lettered (if it has a DLQ) and `send`
- *   rejects with {@link MultiWebhookDeliveryError}, so the event is not
- *   acknowledged.
+ * - A failed **required** target rejects with {@link MultiWebhookDeliveryError}.
+ *   Its DLQ entries are written after the listener exhausts its event retries.
  *
  * @example
  * ```ts
@@ -107,6 +137,7 @@ export class MultiWebhookDeliveryError extends Error {
  */
 export class MultiWebhookSender implements WebhookSender {
   private readonly targets: WebhookTarget[];
+  private readonly eventStates = new Map<string, EventDeliveryState>();
 
   /**
    * @example
@@ -148,19 +179,40 @@ export class MultiWebhookSender implements WebhookSender {
    * ```
    */
   async send(event: RawContractEvent, context?: TracingContext): Promise<void> {
+    let state = this.eventStates.get(event.id);
+    if (!state) {
+      state = {
+        targets: new Map(
+          this.targets.map((target) => [
+            target.name,
+            { succeeded: false, deadLettered: false } satisfies TargetDeliveryState,
+          ]),
+        ),
+      };
+      this.eventStates.set(event.id, state);
+    }
+
+    const pendingTargets = this.targets.filter(
+      (target) => !state!.targets.get(target.name)!.succeeded,
+    );
     const results = await Promise.allSettled(
-      this.targets.map((target) => target.sender.send(event, context)),
+      pendingTargets.map((target) => target.sender.send(event, context)),
     );
 
     const failures: { target: string; required: boolean; error: Error }[] = [];
     await Promise.all(
       results.map(async (result, i) => {
-        if (result.status === 'fulfilled') return;
-        const target = this.targets[i];
+        const target = pendingTargets[i];
+        const targetState = state!.targets.get(target.name)!;
+        if (result.status === 'fulfilled') {
+          targetState.succeeded = true;
+          targetState.error = undefined;
+          return;
+        }
         const error =
           result.reason instanceof Error ? result.reason : new Error(String(result.reason));
+        targetState.error = error;
         failures.push({ target: target.name, required: target.required ?? true, error });
-        await target.deadLetterQueue?.enqueue(event, error);
       }),
     );
 
@@ -171,7 +223,33 @@ export class MultiWebhookSender implements WebhookSender {
           .map((failure) => `${failure.target} (${failure.error.message})`)
           .join(', ')}`,
         failures,
+        () => this.deadLetterFailedTargets(event, state!),
+        () => this.eventStates.delete(event.id),
       );
+    }
+
+    // Keep successful-target state if DLQ persistence fails so a listener
+    // retry only redelivers targets that have not accepted this event yet.
+    await this.deadLetterFailedTargets(event, state);
+    this.eventStates.delete(event.id);
+  }
+
+  private async deadLetterFailedTargets(
+    event: RawContractEvent,
+    state: EventDeliveryState,
+  ): Promise<void> {
+    const results = await Promise.allSettled(
+      this.targets.map(async (target) => {
+        const targetState = state.targets.get(target.name)!;
+        if (targetState.succeeded || targetState.deadLettered || !target.deadLetterQueue) return;
+        if (targetState.error === undefined) return;
+        await target.deadLetterQueue.enqueue(event, targetState.error);
+        targetState.deadLettered = true;
+      }),
+    );
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure?.status === 'rejected') {
+      throw failure.reason;
     }
   }
 }

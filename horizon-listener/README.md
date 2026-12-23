@@ -610,9 +610,9 @@ output (e.g., to route to a production logging service).
 ## Metrics
 
 `horizon-listener` exposes a Prometheus-compatible metrics registry that can be
-attached to both the listener and the webhook sender. This is useful when a
-long-lived process needs visibility into poll health, relay latency, and
-webhook delivery outcomes without instrumenting each call site by hand.
+attached to the listener and delivery sinks. This is useful when a long-lived
+process needs visibility into poll health, relay latency, and per-transport
+delivery outcomes without instrumenting each call site by hand.
 
 ### Enabling metrics
 
@@ -652,6 +652,7 @@ phases:
 - `rpc_poll` — each polling call to `eventSource.getEvents()`
 - `event_relay` — each call to the `onEvent` callback
 - `webhook` — each outbound `HttpWebhookSender.send()` attempt
+- `forward` — Kafka and SQS forwarding operations
 
 Each phase carries a low-cardinality `outcome` label:
 
@@ -736,6 +737,8 @@ horizon_listener_requests_total{phase="event_relay",outcome="failure"} 2
 horizon_listener_requests_total{phase="webhook",outcome="success"} 32
 horizon_listener_requests_total{phase="webhook",outcome="failure"} 5
 horizon_listener_requests_total{phase="webhook",outcome="cancelled"} 0
+horizon_listener_requests_total{phase="forward",outcome="success"} 24
+horizon_listener_requests_total{phase="forward",outcome="failure"} 1
 
 # HELP horizon_listener_duration_ms_bucket Histogram of phase durations in milliseconds
 # TYPE horizon_listener_duration_ms histogram

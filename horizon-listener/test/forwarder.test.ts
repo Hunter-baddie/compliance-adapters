@@ -10,7 +10,7 @@ import {
   type KafkaProducer,
   type SqsClient,
 } from '../src/forwarder';
-import type { AnyMetricsRegistry } from '../src/metrics';
+import { MetricsRegistry, type AnyMetricsRegistry } from '../src/metrics';
 import type { RawContractEvent } from '../src/eventSource';
 
 const event: RawContractEvent = {
@@ -59,9 +59,10 @@ describe('KafkaForwarder (#1005)', () => {
 
   it('records metrics and rethrows producer failures', async () => {
     const inc = jest.fn();
+    const observe = jest.fn();
     const metrics = {
       counter: { inc },
-      histogram: { observe: jest.fn() },
+      histogram: { observe },
       gauge: { set: jest.fn() },
       expose: () => '',
       setLedgerLag: jest.fn(),
@@ -73,7 +74,34 @@ describe('KafkaForwarder (#1005)', () => {
       metrics,
     });
     await expect(forwarder.send(event)).rejects.toThrow('broker down');
-    expect(inc).toHaveBeenCalledWith('webhook', 'failure');
+    expect(inc).toHaveBeenCalledWith('forward', 'failure');
+    expect(inc).not.toHaveBeenCalledWith('webhook', 'failure');
+    expect(observe).toHaveBeenCalledWith('forward', expect.any(Number));
+
+    const successful = new KafkaForwarder({
+      topic: 'events',
+      producer: { send: jest.fn().mockResolvedValue(undefined) },
+      metrics,
+    });
+    await successful.send(event);
+    expect(inc).toHaveBeenCalledWith('forward', 'success');
+    expect(observe).toHaveBeenLastCalledWith('forward', expect.any(Number));
+  });
+
+  it('keeps Kafka counters and latency separate from webhook metrics', async () => {
+    const metrics = new MetricsRegistry();
+    const forwarder = new KafkaForwarder({
+      topic: 'events',
+      producer: { send: jest.fn().mockResolvedValue(undefined) },
+      metrics,
+    });
+
+    await forwarder.send(event);
+
+    expect(metrics.counter.get('forward', 'success')).toBe(1);
+    expect(metrics.counter.get('webhook', 'success')).toBe(0);
+    expect(metrics.histogram.snapshot('forward').count).toBe(1);
+    expect(metrics.histogram.snapshot('webhook').count).toBe(0);
   });
 
   it('disconnects the producer on stop', async () => {
@@ -176,7 +204,7 @@ describe('SqsForwarder (#1063)', () => {
     });
     await ok.send(event);
     await ok.stop();
-    expect(inc).toHaveBeenCalledWith('webhook', 'success');
+    expect(inc).toHaveBeenCalledWith('forward', 'success');
 
     inc.mockClear();
     const failing = new SqsForwarder({
@@ -186,13 +214,30 @@ describe('SqsForwarder (#1063)', () => {
     });
     await failing.send(event);
     await expect(failing.stop()).rejects.toThrow('sqs down');
-    expect(inc).toHaveBeenCalledWith('webhook', 'failure');
+    expect(inc).toHaveBeenCalledWith('forward', 'failure');
+  });
+
+  it('records SQS metrics under the forward phase', async () => {
+    const metrics = new MetricsRegistry();
+    const forwarder = new SqsForwarder({
+      queueUrl,
+      client: { sendMessageBatch: jest.fn().mockResolvedValue({}) },
+      metrics,
+    });
+
+    await forwarder.send(event);
+    await forwarder.stop();
+
+    expect(metrics.counter.get('forward', 'success')).toBe(1);
+    expect(metrics.counter.get('webhook', 'success')).toBe(0);
+    expect(metrics.histogram.snapshot('forward').count).toBe(1);
+    expect(metrics.histogram.snapshot('webhook').count).toBe(0);
   });
 
   it('validates its options', () => {
-    expect(
-      () => new SqsForwarder({ queueUrl: '', client: { send: jest.fn() } }),
-    ).toThrow(/queueUrl/);
+    expect(() => new SqsForwarder({ queueUrl: '', client: { send: jest.fn() } })).toThrow(
+      /queueUrl/,
+    );
     expect(() => new SqsForwarder({ queueUrl, client: {} as SqsClient })).toThrow(/client/);
   });
 });

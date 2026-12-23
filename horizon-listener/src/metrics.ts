@@ -11,7 +11,8 @@
  * ──────────────
  * rpc_poll    — each call to `eventSource.getEvents()`
  * event_relay — each call to the `onEvent` handler (one per received event)
- * webhook     — each call to a `WebhookSender.send()` (tracked at call site)
+ * webhook     — each call to an HTTP `WebhookSender.send()` (tracked at call site)
+ * forward     — each Kafka or SQS forwarding operation
  *
  * Gauges
  * ──────
@@ -37,9 +38,9 @@ export {
 } from '@compliance-adapters/metrics';
 export type { Counter, Gauge, Histogram, Outcome };
 
-export type Phase = 'rpc_poll' | 'event_relay' | 'webhook' | 'rpc_failover';
+export type Phase = 'rpc_poll' | 'event_relay' | 'webhook' | 'forward' | 'rpc_failover';
 
-const PHASES: Phase[] = ['rpc_poll', 'event_relay', 'webhook', 'rpc_failover'];
+const PHASES: Phase[] = ['rpc_poll', 'event_relay', 'webhook', 'forward', 'rpc_failover'];
 
 /**
  * Canonical name of the lag gauge: how many ledgers the listener is behind the

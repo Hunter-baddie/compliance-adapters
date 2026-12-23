@@ -69,6 +69,8 @@ Expose `MetricsRegistry.expose()` on a `/metrics` endpoint and scrape every
 | `increase(horizon_listener_requests_total{phase="event_relay",outcome="failure_handler_error"}[5m])` | > 0 | > 3 | `onEventFailure` threw; cursor is held and the page is retried. |
 | `rate(horizon_listener_requests_total{phase="webhook",outcome="failure"}[5m])` | > 0.01/s | > 0.1/s | Webhook delivery failing. |
 | `horizon_listener_duration_ms_bucket{phase="webhook",le="1000"}` ratio | < 95% | < 80% | Sink latency regression. |
+| `rate(horizon_listener_requests_total{phase="forward",outcome="failure"}[5m])` | > 0.01/s | > 0.1/s | Kafka or SQS forwarding failing. |
+| `horizon_listener_duration_ms_bucket{phase="forward",le="1000"}` ratio | < 95% | < 80% | Kafka or SQS forwarding latency regression. |
 | Process uptime / heartbeat log (`debug` cursor advancement) | no poll in 2 min | no poll in 10 min | Loop stalled or process dead. |
 
 Alert on `ledger_lag` first: it is the user-visible freshness SLO. Correlate
